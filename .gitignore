@@ -1,0 +1,31 @@
+# --- Datasets: never commit raw EEG data ---
+# ds002778 is a full BIDS dataset (~550 MB) kept locally as the held-out test
+# set; ds003490/ds004584 are downloaded on demand (locally into data/, or on
+# Colab into /content/data). All are public and re-downloadable - see
+# eeg_pipeline/fetch.py and colab/README_COLAB.md.
+/ds002778/
+/data/
+
+# --- Generated outputs ---
+# Everything in results/ is reproducible by running run_pipeline.py /
+# run_phase2.py ... run_phase6.py in order. Keeping generated CSVs, plots, and
+# especially the 54 MB features.parquet out of git keeps the repo small and
+# avoids committing stale copies that drift from the code that produced them.
+/results/
+
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Misc caches this project has created in the past ---
+.matplotlib_cache/
