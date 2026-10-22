@@ -1,0 +1,902 @@
+% =====================================================================
+%  EEG-Based Detection of Parkinson's Disease -- Full Project Report
+%  Copy everything in this file into a .tex file (e.g. main.tex) and
+%  compile with pdfLaTeX (Overleaf works out of the box).
+%  All graphs are drawn with pgfplots/TikZ, so NO image files are needed.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1.9cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{groupplots}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\definecolor{refc}{HTML}{9CA3AF}   % reference paper / baseline (grey)
+\definecolor{ourc}{HTML}{2563EB}   % our work (blue)
+\definecolor{accc}{HTML}{F59E0B}   % accent (amber)
+\definecolor{okc}{HTML}{16A34A}    % pass (green)
+\definecolor{badc}{HTML}{DC2626}   % warning (red)
+
+\setlist{itemsep=2pt,topsep=4pt}
+\captionsetup{font=small,labelfont=bf}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{EEG-Based Detection of Parkinson's Disease Using Machine Learning}\\[4pt]
+\large A Multi-Dataset, Leakage-Safe and Resource-Efficient Pipeline\\
+compared with the Reference Study}
+\author{Chinmay Patil (202411028) \and Mrunal Gurhale (202411041) \and Kartik Jadhav (202411045)}
+\date{}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{abstract}
+Parkinson's Disease (PD) has no definitive diagnostic biomarker; diagnosis is clinical and is
+only about 80--90\% accurate even among movement-disorder specialists. Our reference study
+(Jackson, Cole, Voytek \& Swann, \emph{eNeuro} 2019) showed on 31 people (15 PD, 16 healthy
+controls) that resting-state scalp EEG carries PD-related information, using group-level
+statistics on full-resolution signals. This project extends that work in three directions.
+\textbf{(1) Scale:} we pooled three public OpenNeuro datasets, growing the cohort from 31 to
+\textbf{228 usable subjects} (7.4$\times$), and harmonized them across different recording
+hardware. \textbf{(2) Prediction with proof:} we built a full machine-learning pipeline
+(360 features per 4-second epoch, three classifiers) evaluated with subject-grouped
+cross-validation and a cross-site leave-one-dataset-out (LODO) test, reaching
+\textbf{69.0\% CV / 73.5\% LODO balanced accuracy}, and three confound audits (site,
+demographics, 200-shuffle permutation test, $p = 0.010$) confirm the signal is real. The
+reference paper reported no per-person accuracy, and for PD vs.\ controls only one of its three
+waveform measures was significant ($p = 0.033$).
+\textbf{(3) Efficiency:} by harmonizing channels and sampling rate and keeping features rather
+than signals, the stored data shrinks from 9.4\,GB to 56\,MB (about 170$\times$ smaller),
+in-memory signal size per recording drops 2.2$\times$, per-recording processing becomes
+1.74$\times$ faster, and dataset download time falls from about 6 hours to under 3 minutes.
+\end{abstract}
+
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+
+\subsection{Motivation}
+Parkinson's Disease is caused by the gradual death of dopamine-producing neurons in the
+\emph{substantia nigra}. By the time the classic motor signs (tremor, slowness, rigidity)
+appear, an estimated 60--80\% of these neurons are already lost. Diagnosis today relies on a
+neurologist watching these motor signs; imaging such as DaT-SPECT is expensive and involves
+radiation. A cheap, safe and fast screening signal could support earlier referral.
+
+Electroencephalography (EEG) records the brain's electrical activity through electrodes on
+the scalp. It is non-invasive, low-cost and fast, and many studies report that PD changes the
+brain's resting rhythms. The question of this project is:
+
+\begin{quote}
+\emph{Can a classical machine-learning pipeline, built to avoid the usual mistakes in EEG
+research, tell PD patients apart from healthy controls on independent public data, and can we
+prove that the result is genuine and not an artefact?}
+\end{quote}
+
+\subsection{Objectives}
+\begin{enumerate}
+  \item Reach a sample size large enough to support a defensible machine-learning claim.
+  \item Build a reproducible pipeline: acquisition $\rightarrow$ harmonization $\rightarrow$
+        preprocessing $\rightarrow$ features $\rightarrow$ modelling $\rightarrow$ evaluation
+        $\rightarrow$ confound audits.
+  \item Evaluate in a way that blocks the common failure modes (data leakage, confounds,
+        accuracy inflated by class imbalance).
+  \item Reduce the storage and time needed to process the data so that the whole study can be
+        repeated on free cloud resources and an ordinary laptop.
+\end{enumerate}
+
+\subsection{EEG frequency bands and the PD--EEG link}
+EEG is described in frequency bands (Table~\ref{tab:bands}). Losing dopamine disrupts the
+cortex--basal ganglia--thalamus loop. Two well-replicated consequences are visible at the
+scalp: abnormal \textbf{beta-band} (13--30\,Hz) activity over the motor cortex, and
+\textbf{``EEG slowing''}, meaning more theta/delta power and less alpha power. EEG cannot see
+the substantia nigra directly; it sees the downstream effect on the cortex.
+
+\begin{table}[H]
+\centering\small
+\caption{EEG frequency bands used throughout this report.}
+\label{tab:bands}
+\begin{tabular}{lll}
+\toprule
+Band & Range & Meaning / change in PD \\
+\midrule
+Delta & 0.5--4 Hz & Deep sleep; abnormal when prominent while awake \\
+Theta & 4--8 Hz  & Drowsiness and memory; \textbf{increased} in PD \\
+Alpha & 8--13 Hz & Relaxed wakefulness; \textbf{reduced / slowed} in PD \\
+Beta  & 13--30 Hz & Motor planning; \textbf{abnormal synchrony} is a PD hallmark \\
+Gamma & 30--45 Hz & Cognitive binding (often muscle-contaminated) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{The Reference Study}
+% =====================================================================
+
+\subsection{What the reference paper did}
+Our reference is \emph{``Characteristics of Waveform Shape in Parkinson's Disease Detected with
+Scalp Electroencephalography''} by Jackson, Cole, Voytek and Swann (\emph{eNeuro}, 2019). Its
+data is published on OpenNeuro as dataset \texttt{ds002778}, which was also the starting point
+of our project (Phase~1).
+
+\begin{itemize}
+  \item \textbf{Participants:} 15 PD patients (recorded both OFF and ON dopaminergic
+        medication) and 16 age-matched healthy controls -- 31 people, 46 recordings.
+  \item \textbf{Recording:} 32 scalp channels (Biosemi ActiveTwo), sampled at \textbf{512\,Hz},
+        at least 3 minutes of eyes-open rest per recording.
+  \item \textbf{Preprocessing:} common average reference, 0.5\,Hz high-pass filter, noisy
+        electrodes excluded and artifacts (blinks, muscle) rejected \emph{manually}.
+  \item \textbf{Analysis:} the authors studied the \emph{shape} of beta (13--30\,Hz) oscillations
+        mainly at the sensorimotor electrodes C3/C4: the \emph{sharpness ratio} (how pointed peaks
+        are relative to troughs), the \emph{steepness ratio} (rise vs.\ decay slope) and
+        beta--gamma phase--amplitude coupling (PAC), compared with Wilcoxon tests.
+  \item \textbf{Main finding:} OFF medication, beta waves were more asymmetric than ON medication
+        (sharpness and steepness, both $p = 0.012$; PAC $p = 0.017$, FDR-corrected). The
+        PD-vs-control difference was weaker: only the steepness ratio was significant
+        ($p = 0.033$). \textbf{No classifier or accuracy was reported.}
+\end{itemize}
+
+\subsection{Limitations we set out to address}
+\begin{enumerate}
+  \item \textbf{Small sample.} With 15 patients, a fair train/test split leaves only a handful
+        of patients for testing. The dataset's own README warns against using it alone to train
+        a PD-vs-control classifier for exactly this reason.
+  \item \textbf{One site, one hardware system.} Results from a single lab cannot show that the
+        effect generalizes to other amplifiers, montages and populations.
+  \item \textbf{Group statistics, not prediction.} A significant group difference does not tell
+        us how well a \emph{single new person} can be classified.
+  \item \textbf{Full-resolution processing.} Working at 512\,Hz on every channel is the right
+        choice for waveform-shape analysis, but it costs memory and computation that a
+        frequency-domain screening pipeline does not need.
+\end{enumerate}
+
+% =====================================================================
+\section{Data: from One Dataset to Three}
+% =====================================================================
+
+\subsection{Datasets}
+We pooled three public, BIDS-formatted resting-state EEG datasets from OpenNeuro
+(Table~\ref{tab:data}). The two new datasets were used for training; \texttt{ds002778} (the
+reference dataset) was kept as an unseen test site for the LODO experiment.
+
+\begin{table}[H]
+\centering\small
+\caption{Datasets used. ``Usable'' counts subjects that survived preprocessing.}
+\label{tab:data}
+\begin{tabularx}{\textwidth}{l l c c c L}
+\toprule
+Dataset & Format & Ch.\ / Rate & PD / HC & Usable & Notes \\
+\midrule
+\texttt{ds002778} (reference) & Biosemi BDF & 32 @ 512 Hz & 15 / 16 & 31 & PD recorded ON and OFF medication; LODO test site \\
+\texttt{ds004584} & EEGLAB .set & 63 @ 500 Hz & 100 / 49 & 147 & Referenced to Pz (Pz rebuilt); largest cohort \\
+\texttt{ds003490} & EEGLAB .set & 63 @ 500 Hz & 25 / 25 & 50 & Eyes-closed + eyes-open in one file; hand accelerometer channels \\
+\midrule
+\textbf{Total} & & & \textbf{140 / 90} & \textbf{228} & 270 recordings, 270/270 readable \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=16pt, width=0.62\textwidth, height=5.2cm,
+  symbolic x coords={Reference ds002778,Our pooled cohort},
+  xtick=data, ymin=0, ymax=165, ylabel={Subjects},
+  enlarge x limits=0.45, legend style={at={(0.02,0.97)},anchor=north west,font=\small},
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  every axis plot/.append style={draw=none}]
+\addplot[fill=badc!70] coordinates {(Reference ds002778,15) (Our pooled cohort,138)};
+\addplot[fill=okc!70]  coordinates {(Reference ds002778,16) (Our pooled cohort,90)};
+\legend{PD patients, Healthy controls}
+\end{axis}
+\end{tikzpicture}
+\caption{Cohort size: the reference study had 31 subjects; our pooled, preprocessed cohort has
+228 (138 PD / 90 HC), i.e.\ \textbf{9.2$\times$ more PD patients} and 7.4$\times$ more
+subjects overall.}
+\label{fig:cohort}
+\end{figure}
+
+\subsection{Data hazards found and handled}
+\begin{itemize}
+  \item \textbf{Hand accelerometer in \texttt{ds003490}.} Three X/Y/Z channels record hand
+        tremor. Left in, a model could ``detect PD'' from tremor instead of brain activity.
+        They are removed before any processing.
+  \item \textbf{Mixed eyes-closed/eyes-open in \texttt{ds003490}.} Alpha power differs hugely
+        between the two states. Using \texttt{events.tsv}, we crop only the eyes-open block so
+        all three datasets are eyes-open.
+  \item \textbf{Missing reference channel in \texttt{ds004584}.} Pz was the hardware reference
+        and is absent from the file; it is restored before re-referencing.
+  \item \textbf{Medication state.} ON-medication EEG differs from OFF. Only OFF-medication PD
+        recordings (and all controls) are used in the main analysis.
+  \item \textbf{Age balance.} Mean age difference PD$-$HC was $-0.2$, $+0.4$ and $-2.4$ years
+        in the three datasets, so PD patients are not systematically older.
+\end{itemize}
+
+% =====================================================================
+\section{Methodology}
+% =====================================================================
+The work was organised in eight phases. Each phase is a separate Python module in
+\texttt{eeg\_pipeline/} driven by a \texttt{run\_phaseN.py} script (Figure~\ref{fig:pipeline}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 4mm,
+  box/.style={draw, rounded corners=2pt, fill=#1, align=center, font=\scriptsize,
+              minimum height=10mm, text width=21mm},
+  box/.default=ourc!12,
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[box=refc!25] (p1) {\textbf{Phase 1}\\Explore \&\\validate ds002778};
+\node[box, right=of p1] (p2) {\textbf{Phase 2}\\Download 3 sets\\+ harmonize};
+\node[box, right=of p2] (p3) {\textbf{Phase 3}\\Filter, ICA,\\epoch, reject};
+\node[box, right=of p3] (p4) {\textbf{Phase 4}\\360 features\\per epoch};
+\node[box, below=9mm of p4] (p5) {\textbf{Phase 5}\\Subject-grouped\\CV + LODO};
+\node[box, left=of p5] (p6) {\textbf{Phase 6}\\LR, SVM, RF\\training};
+\node[box, left=of p6] (p7) {\textbf{Phase 7}\\Confound\\audits};
+\node[box=accc!25, left=of p7] (p8) {\textbf{Phase 8}\\Final model,\\report};
+\draw[arr] (p1)--(p2); \draw[arr] (p2)--(p3); \draw[arr] (p3)--(p4);
+\draw[arr] (p4)--(p5); \draw[arr] (p5)--(p6); \draw[arr] (p6)--(p7); \draw[arr] (p7)--(p8);
+\node[font=\scriptsize\itshape, above=1mm of p3, xshift=-14mm] {Google Colab (heavy: $\sim$9.4 GB in)};
+\node[font=\scriptsize\itshape, below=1mm of p6] {Laptop (light: 56 MB in)};
+\end{tikzpicture}
+\caption{The eight-phase pipeline. Phases 2--4 (network- and CPU-heavy) run on Google Colab and
+output a single 56\,MB feature file; Phases 5--8 run on a laptop in seconds to minutes.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Phase 2 -- Harmonization (new compared with the reference)}
+The three datasets were recorded on different hardware. Without harmonization a model could
+learn to recognise the \emph{recording site} instead of the disease, because the PD:HC ratio
+differs between sites. Harmonization has four steps:
+\begin{enumerate}
+  \item \textbf{Reference reconstruction} -- restore any electrode used as hardware reference
+        (Pz in \texttt{ds004584}).
+  \item \textbf{Common average reference} -- re-reference every recording to the mean of its
+        channels: $x'_c(t) = x_c(t) - \frac{1}{C}\sum_{k=1}^{C} x_k(t)$.
+  \item \textbf{Common channel set} -- keep only the \textbf{30 channels present in all three
+        datasets} (Fp1, Fp2, AF3, AF4, F7, F3, Fz, F4, F8, FC5, FC1, FC2, FC6, T7, C3, Cz, C4,
+        T8, CP5, CP1, CP2, CP6, P7, P3, Pz, P4, P8, O1, Oz, O2), always in the same order. This
+        dropped 2 channels from \texttt{ds002778} and 33--34 from the 63/64-channel datasets.
+  \item \textbf{Resample to 250\,Hz} -- one common rate (from 512\,Hz and 500\,Hz). The
+        analysis stops at 45\,Hz, far below the new Nyquist limit of 125\,Hz, so no
+        information we use is lost.
+\end{enumerate}
+
+\subsection{Phase 3 -- Preprocessing}
+Each recording is processed independently, so one bad file can never stop the batch.
+\begin{enumerate}
+  \item \textbf{Band-pass 1--45\,Hz} removes slow drift and high-frequency noise.
+  \item \textbf{Notch at 60\,Hz} removes US mains interference.
+  \item \textbf{ICA blink removal}: 15 independent components are estimated with FastICA; those
+        correlated with the frontal electrodes Fp1/Fp2 (a blink proxy, since no dataset has a
+        consistent EOG channel) are removed.
+  \item \textbf{Epoching}: 4-second windows with 50\% overlap (0.25\,Hz spectral resolution).
+  \item \textbf{Artifact rejection}: epochs with peak-to-peak amplitude $> 150\,\mu$V are
+        dropped.
+\end{enumerate}
+Result: 268 of 270 recordings succeeded (two noisy \texttt{ds004584} recordings had every
+epoch rejected), giving \textbf{15,936 clean epochs} (2,374 rejected).
+
+\subsection{Phase 4 -- Feature extraction}
+For each epoch and each of the 30 channels we compute one Welch power spectrum $P(f)$ and derive
+12 features, giving $30 \times 12 = \mathbf{360}$ \textbf{features per epoch}:
+\begin{itemize}
+  \item \textbf{Relative band power} for delta, theta, alpha, beta, gamma:
+        $\displaystyle RP_b = \frac{\sum_{f\in b} P(f)}{\sum_{0.5\le f\le 45} P(f)}$.
+        Relative power cancels per-amplifier gain differences between sites.
+  \item \textbf{Theta/alpha and theta/beta ratios} -- single numbers for ``EEG slowing''.
+  \item \textbf{Spectral entropy} $H = -\sum_f p(f)\log p(f)$ with $p(f)=P(f)/\sum P$.
+  \item \textbf{Hjorth parameters}: activity $=\mathrm{var}(x)$,
+        mobility $=\sqrt{\mathrm{var}(x')/\mathrm{var}(x)}$,
+        complexity $=\mathrm{mobility}(x')/\mathrm{mobility}(x)$.
+  \item \textbf{Aperiodic (1/f) exponent}: slope of $\log P$ versus $\log f$ over 2--40\,Hz.
+\end{itemize}
+
+\subsection{Phase 5 -- Leakage-safe experiment design}
+Each subject contributes many epochs. If epochs of one subject appear in both training and test
+sets, the model can recognise the \emph{person} (EEG is almost as identifying as a fingerprint)
+rather than the disease, which typically inflates accuracy by 10--20 points.
+\begin{itemize}
+  \item \textbf{Subject-grouped 5-fold CV} (\texttt{StratifiedGroupKFold}): all epochs of a
+        subject stay in one fold; an assertion checks zero subject overlap on every fold.
+        Each fold trains on about 182 subjects ($\approx$11,000 epochs) and tests on about 46.
+  \item \textbf{Leave-One-Dataset-Out (LODO)}: train on \texttt{ds004584} + \texttt{ds003490}
+        (197 subjects, 11,177 epochs) and test on the completely unseen reference dataset
+        \texttt{ds002778} (31 subjects, 2,626 epochs) -- a new site, new hardware, new people.
+\end{itemize}
+
+\subsection{Phase 6 -- Models and evaluation protocol}
+Three deliberately simple models were used, each inside an \texttt{sklearn} \texttt{Pipeline}
+with a \texttt{StandardScaler} fitted on the training fold only:
+\begin{itemize}
+  \item \textbf{Logistic Regression} -- L2, $C=1$, \texttt{class\_weight="balanced"}.
+  \item \textbf{SVM (RBF kernel)} -- $C=1$, balanced class weights.
+  \item \textbf{Random Forest} -- 300 trees, max depth 8, balanced class weights.
+\end{itemize}
+Deep learning was excluded on purpose: with about 230 subjects it would overfit. Epoch
+probabilities are averaged per subject and thresholded at 0.5, so every \emph{person} counts
+once. We report balanced accuracy
+$\mathrm{BA} = \tfrac{1}{2}\left(\tfrac{TP}{TP+FN} + \tfrac{TN}{TN+FP}\right)$, ROC-AUC,
+sensitivity, specificity and F1 -- never plain accuracy, because a model that always says
+``PD'' would score about 60\% on this imbalanced pool.
+
+\subsection{Phase 7 -- Confound audits (new compared with the reference)}
+\begin{enumerate}
+  \item \textbf{Dataset-origin check}: train the same model to predict \emph{which dataset} a
+        subject came from. High accuracy would mean the features still carry a site fingerprint.
+  \item \textbf{Age/sex-only baseline}: the same model using only age and sex (no EEG). The
+        EEG model must clearly beat it.
+  \item \textbf{Permutation test}: shuffle PD/HC labels at subject level 200 times, refit, and
+        compute $p = \frac{1 + \#\{\mathrm{BA}_{\text{shuffled}} \ge \mathrm{BA}_{\text{real}}\}}{1+200}$.
+\end{enumerate}
+
+\subsection{Phase 8 -- Final model and prediction tool}
+After the numbers were trusted, Logistic Regression was refitted on all OFF-medication data and
+saved (\texttt{final\_model.joblib}, 20\,KB). \texttt{predict\_patient.py} takes one new raw EEG
+file (.bdf/.edf/.set/.fif), runs the identical harmonize $\rightarrow$ preprocess $\rightarrow$
+feature chain and returns one PD probability for the subject (research prototype only).
+
+% =====================================================================
+\section{Results}
+% =====================================================================
+
+\subsection{Classification performance}
+
+\begin{table}[H]
+\centering\small
+\caption{Subject-level results. CV values are mean $\pm$ standard deviation over 5 folds.
+Majority-class baseline: 60.5\% (CV), 51.6\% (LODO).}
+\label{tab:results}
+\begin{tabular}{lcccc}
+\toprule
+Model & CV Bal.\ Acc. & CV ROC-AUC & LODO Bal.\ Acc. & LODO ROC-AUC \\
+\midrule
+Logistic Regression & 69.0\% $\pm$ 6.1 & 0.770 & \textbf{73.5\%} & 0.771 \\
+SVM (RBF)           & 64.8\% $\pm$ 5.2 & 0.757 & 67.9\% & 0.725 \\
+Random Forest       & \textbf{72.4\%} $\pm$ 6.8 & \textbf{0.796} & 67.5\% & \textbf{0.792} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=13pt, width=0.85\textwidth, height=5.6cm,
+  symbolic x coords={Logistic Regression,SVM-RBF,Random Forest},
+  xtick=data, ymin=40, ymax=85, ylabel={Balanced accuracy (\%)},
+  enlarge x limits=0.22, legend style={at={(0.5,1.03)},anchor=south,legend columns=3,font=\small},
+  nodes near coords, nodes near coords style={font=\scriptsize}, point meta=explicit symbolic,
+  every axis plot/.append style={draw=none}]
+\addplot[fill=ourc!55, error bars/.cd, y dir=both, y explicit]
+  coordinates {(Logistic Regression,69.0) +- (0,6.1) [69.0]
+               (SVM-RBF,64.8) +- (0,5.2) [64.8]
+               (Random Forest,72.4) +- (0,6.8) [72.4]};
+\addplot[fill=ourc] coordinates {(Logistic Regression,73.5) [73.5] (SVM-RBF,67.9) [67.9] (Random Forest,67.5) [67.5]};
+\draw[badc, dashed, thick] (rel axis cs:0,0.456) -- (rel axis cs:1,0.456)
+  node[pos=0.98, above, font=\scriptsize, anchor=south east] {CV majority baseline 60.5\%};
+\draw[refc!60!black, dotted, thick] (rel axis cs:0,0.258) -- (rel axis cs:1,0.258)
+  node[pos=0.98, below, font=\scriptsize, anchor=north east] {LODO baseline 51.6\%};
+\legend{Within-pool CV (mean $\pm$ SD), LODO (unseen reference site)}
+\end{axis}
+\end{tikzpicture}
+\caption{Balanced accuracy of the three models. All clearly beat the majority-class baselines.
+Random Forest fits the pooled data best; Logistic Regression generalizes best to the unseen
+reference dataset (73.5\%) and was chosen as the final model.}
+\label{fig:acc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.8\textwidth, height=5cm, xlabel={CV fold}, ylabel={Balanced acc.\ (\%)},
+  xtick={0,1,2,3,4}, ymin=50, ymax=90, grid=major, grid style={gray!20},
+  legend style={at={(0.5,1.03)},anchor=south,legend columns=3,font=\small}]
+\addplot[mark=*, thick, color=ourc] coordinates {(0,70.4) (1,62.0) (2,76.8) (3,72.2) (4,63.7)};
+\addplot[mark=square*, thick, color=refc!70!black] coordinates {(0,63.9) (1,57.4) (2,63.6) (3,71.3) (4,67.9)};
+\addplot[mark=triangle*, thick, color=accc] coordinates {(0,82.4) (1,64.8) (2,74.4) (3,67.6) (4,72.8)};
+\legend{Logistic Regression, SVM-RBF, Random Forest}
+\end{axis}
+\end{tikzpicture}
+\caption{Per-fold balanced accuracy. The spread (about $\pm$6 points) is what one expects with
+about 46 test subjects per fold, which is why we report mean $\pm$ SD and not a single lucky
+split.}
+\label{fig:folds}
+\end{figure}
+
+\subsection{Sensitivity, specificity and the confusion matrix on the unseen site}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.56\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=10pt, width=\textwidth, height=5cm,
+  symbolic x coords={LR,SVM,RF}, xtick=data, ymin=0, ymax=105,
+  ylabel={\%}, enlarge x limits=0.3,
+  legend style={at={(0.5,1.03)},anchor=south,legend columns=2,font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\tiny},
+  every axis plot/.append style={draw=none}]
+\addplot[fill=badc!60] coordinates {(LR,53.3) (SVM,73.3) (RF,60.0)};
+\addplot[fill=okc!60]  coordinates {(LR,93.8) (SVM,62.5) (RF,75.0)};
+\legend{Sensitivity (PD recall), Specificity (HC recall)}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}{0.4\textwidth}
+\centering\small
+\begin{tabular}{c|cc}
+\multicolumn{3}{c}{\textbf{LR on ds002778 (LODO)}}\\[2pt]
+ & Pred.\ HC & Pred.\ PD \\
+\hline
+True HC (16) & \cellcolor{okc!35}15 & 1 \\
+True PD (15) & 7 & \cellcolor{okc!35}8 \\
+\end{tabular}
+\end{minipage}
+\caption{LODO sensitivity/specificity (left) and Logistic Regression's confusion matrix on the
+31 unseen reference subjects (right). The model almost never raises a false alarm (93.8\%
+specificity) but misses about half of the PD patients at the default 0.5 threshold -- a
+threshold-tuning opportunity, since its ROC-AUC (0.77) is higher than its balanced accuracy
+suggests.}
+\label{fig:sensspec}
+\end{figure}
+
+\subsection{Confound audits}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, bar width=9pt, width=0.78\textwidth, height=6.2cm,
+  symbolic y coords={Permutation null mean,Real EEG model,Age/sex only,Dataset origin,Chance - 3 sites},
+  ytick=data, xmin=0, xmax=80, xlabel={Balanced accuracy (\%)},
+  nodes near coords, nodes near coords style={font=\scriptsize}, y dir=reverse,
+  enlarge y limits=0.12, every axis plot/.append style={draw=none}]
+\addplot[fill=ourc!60] coordinates {
+  (33.3,Chance - 3 sites) (50.8,Dataset origin) (53.8,Age/sex only)
+  (69.0,Real EEG model) (49.4,Permutation null mean)};
+\end{axis}
+\end{tikzpicture}
+\caption{Confound audits. Site can be guessed only modestly above chance (50.8\% vs.\ 33.3\%),
+demographics alone reach only 53.8\%, and the real model (69.0\%) is far above the
+permutation null (49.4\% $\pm$ 7.0), giving $p = 0.010$.}
+\label{fig:audits}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.78\textwidth, height=4.6cm, xmin=25, xmax=80, ymin=0, ymax=0.065,
+  xlabel={Balanced accuracy (\%) with shuffled labels}, ylabel={Density}, yticklabels={},
+  domain=25:80, samples=120, legend style={font=\scriptsize, at={(0.02,0.97)}, anchor=north west}]
+\addplot[fill=refc!40, draw=refc!80!black] {exp(-((x-49.4)^2)/(2*7.0^2))/(7.0*sqrt(2*pi))} \closedcycle;
+\draw[ourc, very thick] (axis cs:69.0,0) -- (axis cs:69.0,0.06)
+  node[above, font=\scriptsize, anchor=south] {real model 69.0\%};
+\legend{Null distribution (200 shuffles, normal approx.)}
+\end{axis}
+\end{tikzpicture}
+\caption{Permutation test. Only 1 in 201 shuffled runs (including the observed one) scored at
+least as high as the real labels; the result is very unlikely to be luck.}
+\label{fig:perm}
+\end{figure}
+
+\subsection{Our results vs.\ the reference paper's results}
+The two studies answer different questions, so their numbers are not the same kind of number.
+The reference paper asks \emph{``do PD patients and controls differ on average?''} and answers
+with $p$-values from Wilcoxon tests on 31 people. We ask \emph{``can we tell, for one new person,
+whether they have PD?''} and answer with balanced accuracy on people the model never saw, plus a
+$p$-value from a permutation test. Table~\ref{tab:resultcompare} puts the results side by side.
+
+\begin{table}[H]
+\centering\small
+\caption{Results of the reference paper (Jackson et al., 2019) and of our model.}
+\label{tab:resultcompare}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{3.3cm} L L}
+\toprule
+ & Reference paper & Our model \\
+\midrule
+Main measure & Beta waveform shape at C3/C4 (sharpness, steepness, PAC) & 360 spectral / Hjorth / 1/f features on 30 channels \\
+PD vs.\ controls & Steepness ratio significant ($p = 0.033$); sharpness ($p = 0.363$) and PAC ($p = 0.236$) not significant & Clearly separated: permutation $p = 0.010$; balanced accuracy 69.0\% (CV) \\
+PD OFF vs.\ ON medication & Significant: sharpness and steepness $p = 0.012$, PAC $p = 0.017$ & Not studied (only OFF-medication data used) \\
+Per-person accuracy & Not reported (no classifier) & 69.0\% CV, 73.5\% LODO balanced accuracy; ROC-AUC 0.77 \\
+Sensitivity / specificity & Not reported & 53.3\% / 93.8\% on the 31 reference subjects (LR, LODO) \\
+Tested on unseen people & No (same 31 people) & Yes -- every subject is tested by a model that never saw them \\
+Tested on an unseen site & No (one site) & Yes -- trained on 2 other datasets, tested on \texttt{ds002778} \\
+Confound control & Muscle-control electrodes (F7/F8, T7/T8) & Site, age/sex and permutation audits \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, bar width=9pt, width=0.72\textwidth, height=5.4cm,
+  xmin=0, xmax=2.4, xlabel={Strength of PD-vs-control evidence, $-\log_{10}(p)$},
+  symbolic y coords={Ref.: sharpness ratio,Ref.: PAC,Ref.: steepness ratio,Ours: EEG model},
+  ytick=data, y dir=reverse, enlarge y limits=0.15,
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  point meta=explicit symbolic, every axis plot/.append style={draw=none}]
+\addplot[fill=refc] coordinates {(0.44,Ref.: sharpness ratio) [$p=0.363$]
+                                 (0.63,Ref.: PAC) [$p=0.236$]
+                                 (1.48,Ref.: steepness ratio) [$p=0.033$]};
+\addplot[fill=ourc] coordinates {(2.00,Ours: EEG model) [$p=0.010$]};
+\draw[badc, dashed, thick] (axis description cs:0.542,0) -- (axis description cs:0.542,1);
+\end{axis}
+\end{tikzpicture}
+\caption{PD vs.\ healthy controls: how strong the evidence is in each study (longer bar = smaller
+$p$-value). The red dashed line is $p = 0.05$. On the same 31 reference subjects, only one of the
+reference paper's three waveform measures passed this line; our model, tested on all 228
+subjects with a permutation test, gives stronger evidence ($p = 0.010$). Note that the tests are
+different (Wilcoxon group test vs.\ permutation test of a classifier), so this compares strength
+of evidence, not identical statistics.}
+\label{fig:refcompare}
+\end{figure}
+
+\paragraph{What this means.}
+\begin{itemize}
+  \item \textbf{Different strengths.} The reference paper is stronger on \emph{medication}: it
+        shows that beta waveform shape changes when the same patients take their medication,
+        something our OFF-only design does not test. Our work is stronger on \emph{diagnosis}: it
+        separates PD from controls more clearly and gives a usable per-person probability.
+  \item \textbf{Generalization.} The reference results come from one group of 31 people. Our
+        73.5\% LODO accuracy was measured on exactly those 31 people by a model trained only on
+        two \emph{other} datasets, so the PD signal in \texttt{ds002778} transfers across sites
+        and hardware -- something a single-site study cannot show.
+  \item \textbf{Complementary, not competing.} The reference measures (beta waveform shape) and
+        ours (band power, slowing ratios, 1/f slope) look at different properties of the same
+        EEG. Adding the reference's waveform-shape features to our pipeline is a natural next
+        step (Section~\ref{sec:future}).
+\end{itemize}
+
+% =====================================================================
+\section{Space and Time: How We Reduced Both}
+% =====================================================================
+This section compares the cost of processing the data the \emph{reference way} (every channel
+at native resolution, signals kept as signals) with \emph{our way} (harmonized montage,
+250\,Hz, and only compact features stored). All numbers come from our own files and timings:
+\texttt{multi\_dataset\_validation.csv} (channels, rate and duration of each of the 270
+recordings), \texttt{features.parquet}, and a benchmark we ran on the reference dataset.
+
+\subsection{How the size of EEG data is calculated}
+A continuous recording holds $C \times f_s \times T$ samples ($C$ channels, sampling rate $f_s$,
+duration $T$ seconds). In memory each sample is a 64-bit float (8 bytes):
+\[
+\text{Size (bytes)} = 8 \cdot C \cdot f_s \cdot T .
+\]
+For example, a 3-minute \texttt{ds002778} recording is
+$8 \times 32 \times 512 \times 180 \approx 23.6$\,MB at native resolution but only
+$8 \times 30 \times 250 \times 180 \approx 10.8$\,MB after harmonization. Two levers do the work:
+\begin{itemize}
+  \item \textbf{Sampling rate} $512 \rightarrow 250$\,Hz: $2.05\times$ fewer samples, with no loss
+        below 45\,Hz.
+  \item \textbf{Channels} $32/63/64 \rightarrow 30$: $1.07\times$ fewer for \texttt{ds002778},
+        about $2.1\times$ fewer for the two 63/64-channel datasets.
+\end{itemize}
+The third lever is \textbf{what we keep}: a 4-s epoch of 30 channels at 250\,Hz holds
+$30\times1000 = 30{,}000$ numbers, but we store only its \textbf{360 features}, an
+$83\times$ reduction per epoch.
+
+\subsection{Space needed for the whole data}
+
+\begin{table}[H]
+\centering\small
+\caption{Data volume at each stage for all 270 recordings (228 usable subjects).}
+\label{tab:space}
+\begin{tabular}{lrrr}
+\toprule
+Stage & Values stored & Size & vs.\ raw download \\
+\midrule
+Raw download (all files, 3 datasets) & -- & 9.4 GB & 1$\times$ \\
+Native scalp signal in memory (float64) & $1.04\times10^{9}$ & 8.35 GB & 1.1$\times$ smaller \\
+Harmonized signal (30 ch, 250 Hz, eyes-open) & $2.79\times10^{8}$ & 2.23 GB & 4.2$\times$ smaller \\
+Feature matrix (15,936 $\times$ 360, float64) & $5.74\times10^{6}$ & 45.9 MB & 205$\times$ smaller \\
+\textbf{Saved file} \texttt{features.parquet} (+ metadata) & $5.74\times10^{6}$ & \textbf{56.2 MB} & \textbf{167$\times$ smaller} \\
+Final trained model (\texttt{final\_model.joblib}) & -- & 0.02 MB & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, bar width=10pt, width=0.72\textwidth, height=6cm,
+  xmode=log, log basis x=10, xmin=10, xmax=40000,
+  xlabel={Size in MB (log scale)},
+  symbolic y coords={Raw download,Native signal float64,Harmonized signal,Feature matrix,Saved parquet file},
+  ytick=data, y dir=reverse, enlarge y limits=0.12,
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  point meta=explicit symbolic, every axis plot/.append style={draw=none}]
+\addplot[fill=refc] coordinates {(9400,Raw download) [9.4 GB] (8347,Native signal float64) [8.35 GB]};
+\addplot[fill=ourc!60] coordinates {(2230,Harmonized signal) [2.23 GB]};
+\addplot[fill=ourc] coordinates {(45.9,Feature matrix) [45.9 MB] (56.2,Saved parquet file) [56.2 MB]};
+\end{axis}
+\end{tikzpicture}
+\caption{Space needed at each stage (log scale). Grey: data handled the reference way; blue: our
+pipeline. The harmonized signal is never written to disk -- each recording goes straight from
+raw EEG to feature rows -- so the only thing that must be saved is a 56\,MB file, small enough
+for Google Drive, e-mail or a git repository.}
+\label{fig:space}
+\end{figure}
+
+\paragraph{Same comparison on the reference dataset alone.}
+For the 46 recordings of \texttt{ds002778}, the native 32-channel, 512\,Hz signal is
+\textbf{1,188\,MB} in memory; our harmonized version is \textbf{543\,MB} ($2.2\times$ less) and
+its feature matrix is \textbf{11.5\,MB} ($103\times$ less than the native signal).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=18pt, width=0.7\textwidth, height=5cm,
+  symbolic x coords={Continuous signal,Epoched signal},
+  xtick=data, ymin=0, ymax=55, ylabel={MB per recording},
+  enlarge x limits=0.45, legend style={at={(0.02,0.97)},anchor=north west,font=\small},
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  every axis plot/.append style={draw=none}]
+\addplot[fill=refc] coordinates {(Continuous signal,25.0) (Epoched signal,45.3)};
+\addplot[fill=ourc] coordinates {(Continuous signal,11.4) (Epoched signal,20.8)};
+\legend{Reference way (32 ch, 512 Hz), Our way (30 ch, 250 Hz)}
+\end{axis}
+\end{tikzpicture}
+\caption{Measured memory per recording on \texttt{ds002778} (mean of 5 recordings). Our pipeline
+needs \textbf{2.2$\times$ less RAM} at every stage. Epoched data is larger than the continuous
+signal because of the 50\% overlap between epochs.}
+\label{fig:mem}
+\end{figure}
+
+\subsection{Time needed to process the whole data}
+
+\paragraph{1. Getting the data.} The reference study used one 547\,MB dataset. Our three
+datasets total 9.4\,GB. Downloading them to a home connection measured about 0.37\,MB/s, which
+projects to \textbf{about 6 hours}. We wrote a 16-thread parallel downloader
+(\texttt{fetch.py}) and ran it inside Google Colab, where data travels from OpenNeuro's Amazon
+S3 bucket to a cloud data centre: all 9.4\,GB arrived in \textbf{under 3 minutes} with zero
+failed files -- about \textbf{120$\times$ faster}.
+
+\paragraph{2. Benchmark of the processing itself.} To measure the effect of harmonization fairly,
+we processed the same \texttt{ds002778} recordings twice through the \emph{identical} chain
+(filter $\rightarrow$ ICA $\rightarrow$ epoching $\rightarrow$ features): once the reference way
+(32 channels at 512\,Hz) and once our way (30 channels at 250\,Hz). Table~\ref{tab:bench} shows
+the mean over 5 recordings on an 8-core laptop (the first, cold-cache recording was excluded;
+file loading is the same work in both modes and is left out).
+
+\begin{table}[H]
+\centering\small
+\caption{Measured processing time per recording (seconds).}
+\label{tab:bench}
+\begin{tabular}{lrrr}
+\toprule
+Step & Reference way & Our way & Speed-up \\
+\midrule
+Re-reference / harmonize (incl.\ resampling) & 0.07 & 0.50 & 0.14$\times$ \\
+Band-pass + notch filter & 0.51 & 0.32 & 1.6$\times$ \\
+ICA blink removal & 5.51 & 2.57 & 2.1$\times$ \\
+Epoching + rejection & 0.14 & 0.10 & 1.5$\times$ \\
+Feature extraction & 1.16 & 0.76 & 1.5$\times$ \\
+\midrule
+\textbf{Total} & \textbf{7.39} & \textbf{4.25} & \textbf{1.74$\times$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked, bar width=14pt, width=0.85\textwidth, height=4.2cm,
+  xmin=0, xmax=8.5, xlabel={Seconds per recording},
+  symbolic y coords={Our way,Reference way}, ytick=data, enlarge y limits=0.5,
+  legend style={at={(0.5,1.05)},anchor=south,legend columns=5,font=\scriptsize},
+  every axis plot/.append style={draw=white}]
+\addplot[fill=refc]       coordinates {(0.07,Reference way) (0.50,Our way)};
+\addplot[fill=ourc!40]    coordinates {(0.51,Reference way) (0.32,Our way)};
+\addplot[fill=ourc]       coordinates {(5.51,Reference way) (2.57,Our way)};
+\addplot[fill=accc!70]    coordinates {(0.14,Reference way) (0.10,Our way)};
+\addplot[fill=okc!60]     coordinates {(1.16,Reference way) (0.76,Our way)};
+\legend{Harmonize, Filter, ICA, Epoch, Features}
+\end{axis}
+\end{tikzpicture}
+\caption{Where the time goes. ICA dominates; its cost grows with the number of samples, so
+halving the sampling rate roughly halves it. Resampling adds 0.4\,s but saves 3.5\,s later --
+a net \textbf{42\% reduction} in processing time.}
+\label{fig:time}
+\end{figure}
+
+\paragraph{3. The whole pipeline.} The full Phase 3+4 run (all 270 recordings, our way) took
+\textbf{26.6 minutes} on a free Colab CPU (about 5.9\,s per recording). Applying the measured
+1.74$\times$ factor, processing the same data the reference way would take about
+\textbf{46 minutes} -- and more in practice, because the two large datasets have 63--64
+channels, so their reduction is closer to 4$\times$ in samples, not the 2.2$\times$ measured on
+\texttt{ds002778}. Phases 5--8 then read only the 56\,MB feature file: training all three models
+under CV and LODO takes seconds to minutes on a laptop, with no internet connection needed.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, bar width=10pt, width=0.72\textwidth, height=5.6cm,
+  xmode=log, xmin=1, xmax=1000, xlabel={Minutes (log scale)},
+  symbolic y coords={Download -- home PC,Download -- Colab + parallel fetch,Processing -- reference way est.,Processing -- our way},
+  ytick=data, y dir=reverse, enlarge y limits=0.15,
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  point meta=explicit symbolic, every axis plot/.append style={draw=none}]
+\addplot[fill=refc] coordinates {(360,Download -- home PC) [$\approx$ 6 h]
+                                 (46.3,Processing -- reference way est.) [$\approx$ 46 min]};
+\addplot[fill=ourc] coordinates {(3,Download -- Colab + parallel fetch) [$<$ 3 min]
+                                 (26.6,Processing -- our way) [26.6 min]};
+\end{axis}
+\end{tikzpicture}
+\caption{End-to-end time for the full 9.4\,GB, 270-recording dataset. From about
+\textbf{6.8 hours} (home download + native processing) to about \textbf{30 minutes}
+(cloud download + harmonized processing): roughly a \textbf{13$\times$} reduction overall.}
+\label{fig:time_total}
+\end{figure}
+
+\subsection{Summary of the efficiency gains}
+\begin{table}[H]
+\centering\small
+\caption{Resource comparison: reference-style processing vs.\ our pipeline.}
+\label{tab:eff}
+\begin{tabularx}{\textwidth}{L r r r}
+\toprule
+Measure & Reference way & Our way & Improvement \\
+\midrule
+Data stored after processing & 9.4 GB raw & 56.2 MB features & 167$\times$ smaller \\
+Memory per recording (continuous signal) & 25.0 MB & 11.4 MB & 2.2$\times$ less \\
+Memory, whole dataset in float64 & 8.35 GB & 2.23 GB & 3.7$\times$ less \\
+Numbers kept per 4-s epoch & 65,536 & 360 & 182$\times$ fewer \\
+Processing time per recording & 7.39 s & 4.25 s & 1.74$\times$ faster \\
+Processing time, 270 recordings & $\approx$46 min (est.) & 26.6 min & $\approx$42\% less \\
+Download time, 9.4 GB & $\approx$6 h & $<$3 min & $\approx$120$\times$ faster \\
+Hardware for modelling & -- & any laptop & no GPU/cloud needed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Reference Study vs.\ This Project}
+% =====================================================================
+
+\begin{table}[H]
+\centering\small
+\caption{What the reference paper did and what we added.}
+\label{tab:compare}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{3.1cm} L L}
+\toprule
+Aspect & Reference (Jackson et al., 2019) & This project \\
+\midrule
+Subjects & 31 (15 PD / 16 HC) & 228 usable (138 PD / 90 HC) \\
+Sites / hardware & 1 site, Biosemi & 3 sites, 2 hardware types, harmonized \\
+Signal used & 32 ch @ 512 Hz recorded; mainly C3/C4 analysed, time-domain & 30 shared ch @ 250 Hz, spectral + Hjorth \\
+Question asked & Do groups differ? (statistics) & Can one new person be classified? (ML) \\
+Output & Group-level differences & Per-subject PD probability \\
+Key result & OFF vs.\ ON $p = 0.012$; PD vs.\ HC only steepness $p = 0.033$ & 73.5\% LODO balanced acc.; PD vs.\ HC $p = 0.010$ \\
+Validation & Within-sample statistics & Subject-grouped 5-fold CV + LODO on an unseen site \\
+Leakage control & Not applicable & Hard assertion of zero subject overlap; scaler inside folds \\
+Confound checks & Medication ON vs.\ OFF; muscle-control electrodes & Site, age/sex, 200-shuffle permutation ($p=0.010$) \\
+Artifact handling & 0.5 Hz high-pass, manual rejection & 1--45 Hz, 60 Hz notch, automatic ICA, 150 $\mu$V rejection, accelerometer removed \\
+Storage after processing & Full signals & 56 MB feature file (167$\times$ smaller) \\
+Processing speed & Native resolution & 1.74$\times$ faster per recording \\
+Deliverable & Paper & Reusable pipeline, saved model, \texttt{predict\_patient.py} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The reference paper remains stronger in one respect: its waveform-shape analysis looks at the
+fine time-domain shape of beta waves, which our frequency-domain features do not capture. That
+is why adding waveform-shape features is listed as future work.
+
+% =====================================================================
+\section{Discussion}
+% =====================================================================
+
+\subsection{What the model learned}
+The audits show the model is not mainly a site detector or a demographics detector, and its
+inputs are the very quantities linked to PD in the literature (theta/alpha balance, beta
+power). The most defensible reading is that it learned a real, if modest and noisy, PD-related
+EEG signature -- the same kind of signal the reference paper reported, now shown to transfer to
+a site the model never saw.
+
+\subsection{Expected vs.\ achieved}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lll}
+\toprule
+Metric & Target set in advance & Achieved \\
+\midrule
+CV balanced accuracy & 70--85\% & 69.0--72.4\% (lower edge) \\
+LODO balanced accuracy & 60--75\% & 67.5--73.5\% (in range) \\
+Dataset-origin check & close to chance & 50.8\% vs.\ 33.3\% -- acceptable \\
+Permutation $p$-value & $< 0.05$ & 0.010 \\
+\bottomrule
+\end{tabular}
+\end{table}
+A 95\% figure on data of this size would almost certainly signal leakage. A result in the
+realistic range that passes every audit is more trustworthy than a higher, unaudited number.
+
+\subsection{Clinical context}
+Expert diagnosis of PD is about 80--90\% accurate. Our 69--74\% is below that and is
+\textbf{not} a replacement for a neurologist. It is best seen as a candidate low-cost
+\emph{screening} signal that could support earlier referral.
+
+\subsection{Limitations}
+\begin{itemize}
+  \item 228 subjects is large for EEG-PD research but small for machine learning.
+  \item The cohorts are published, curated research datasets, not routine clinical data.
+  \item EEG sees PD only indirectly, which caps the achievable accuracy.
+  \item Threshold and hyperparameters were not tuned (default 0.5 threshold, default
+        regularization).
+  \item The reference-way processing time for all 270 recordings is an extrapolation from a
+        benchmark on 5 recordings, not a full run.
+\end{itemize}
+
+% =====================================================================
+\section{Future Work}
+\label{sec:future}
+% =====================================================================
+\begin{enumerate}
+  \item \textbf{Threshold tuning} (e.g.\ Youden's J on validation folds) to fix the 53\% LODO
+        sensitivity; ROC-AUC (0.77--0.80) shows the room is there.
+  \item \textbf{Nested-CV hyperparameter search} without leakage.
+  \item \textbf{Feature selection / L1 regularization} -- 360 features for 228 subjects is a
+        high-dimensional setting.
+  \item \textbf{Ensembling} Random Forest (best CV) with Logistic Regression (best LODO).
+  \item \textbf{New features}: the reference paper's waveform-shape measures, cross-channel
+        connectivity, and age-residualized features.
+  \item \textbf{More datasets} (e.g.\ TDBRAIN) for a stronger LODO test.
+\end{enumerate}
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+Starting from the reference study's 31-subject dataset, we built a pipeline that pools three
+public EEG datasets into a 228-subject cohort, harmonizes them across hardware, and classifies
+PD versus healthy controls with \textbf{69.0\% (CV) and 73.5\% (unseen-site LODO) balanced
+accuracy}. Three independent audits -- site, demographics and a permutation test
+($p = 0.010$) -- support that this is genuine PD-related EEG signal. At the same time the
+pipeline is far lighter than processing everything at native resolution: \textbf{167$\times$
+less stored data, 2.2$\times$ less memory per recording, 1.74$\times$ faster processing}, and a
+download that takes minutes instead of hours. The whole study can therefore be repeated with a
+free cloud notebook and an ordinary laptop. The result is presented honestly as a research
+screening signal, not a diagnostic tool.
+
+% ---------------------------------------------------------------------
+\begin{thebibliography}{9}
+\small
+\bibitem{jackson2019} N.~Jackson, S.~R.~Cole, B.~Voytek, N.~C.~Swann.
+  Characteristics of Waveform Shape in Parkinson's Disease Detected with Scalp
+  Electroencephalography. \emph{eNeuro}, 6(3), 2019. Data: OpenNeuro \texttt{ds002778}.
+\bibitem{ds004584} OpenNeuro \texttt{ds004584}: Parkinson's disease vs.\ control, resting-state
+  eyes-open EEG.
+\bibitem{ds003490} OpenNeuro \texttt{ds003490}: Parkinson's disease 3-stimulus oddball and rest
+  EEG, medication counterbalanced.
+\bibitem{mne} A.~Gramfort et al. MEG and EEG data analysis with MNE-Python.
+  \emph{Frontiers in Neuroscience}, 7:267, 2013.
+\bibitem{sklearn} F.~Pedregosa et al. Scikit-learn: Machine Learning in Python.
+  \emph{JMLR}, 12:2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}

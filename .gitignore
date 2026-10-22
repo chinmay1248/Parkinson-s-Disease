@@ -29,3 +29,6 @@ Thumbs.db
 
 # --- Misc caches this project has created in the past ---
 .matplotlib_cache/
+
+# Personal study notes - not for the public repo
+VIVA_PREP.md

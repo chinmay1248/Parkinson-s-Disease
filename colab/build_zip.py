@@ -19,7 +19,6 @@ OUT = Path(__file__).parent / "eeg_pipeline.zip"
 SCRIPTS = ["run_pipeline.py", "run_phase2.py", "run_phase3_4.py", "run_phase5.py",
            "run_phase6.py", "requirements.txt"]
 
-
 def main() -> None:
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
         for py in sorted((ROOT / "eeg_pipeline").glob("*.py")):
