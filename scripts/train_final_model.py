@@ -16,15 +16,19 @@ of the data afterward is standard practice for the final deployed artifact:
 you evaluate on splits, then refit on everything once you trust the number.
 
 Usage:
-    python train_final_model.py
+    python scripts/train_final_model.py
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import joblib
 import pandas as pd
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, features as feat_mod, harmonization, models as models_mod, splits
 

@@ -26,7 +26,7 @@ seconds on a dataset this size.
 Push this project to a repo once, then in the notebook uncomment:
 
 ```python
-!git clone https://github.com/<your-username>/<your-repo>.git project
+!git clone https://github.com/chinmay1248/Parkinson-s-Disease.git project
 %cd project
 ```
 
@@ -97,7 +97,7 @@ The same code runs locally with no changes:
 
 ```bash
 python -m eeg_pipeline.fetch ds004584 ds003490 --dest data
-python run_phase2.py
+python scripts/run_phase2.py
 ```
 
 A partial local copy of both datasets is already in `data/` (~700 MB). It is

@@ -15,8 +15,8 @@ result," and therefore the one worth the scrutiny.
 
 Usage
 -----
-    python run_phase7.py
-    python run_phase7.py --n-permutations 50   # faster, coarser p-value
+    python scripts/run_phase7.py
+    python scripts/run_phase7.py --n-permutations 50   # faster, coarser p-value
 """
 
 from __future__ import annotations
@@ -24,8 +24,12 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from pathlib import Path
 
 import pandas as pd
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import audits, config, splits
 

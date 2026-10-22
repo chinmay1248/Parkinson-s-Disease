@@ -26,7 +26,7 @@ patients from Healthy Controls (HC) using resting-state EEG.
 **Phase 1 delivered** (already in this repo):
 
 - `eeg_pipeline/` package — `config`, `io_utils`, `exploration`, `validation`, `visualization`, `quality`
-- `run_pipeline.py` — runs Steps 1–3 end to end
+- `scripts/run_phase1.py` — runs Steps 1–3 end to end
 - `results/` — `dataset_summary.csv`, `validation_report.csv`, `participant_statistics.csv`,
   `quality_report.txt`, plus raw-EEG / PSD / montage plots and duration & channel distributions
 
@@ -436,42 +436,30 @@ it means on data of this size.
 
 ```
 parkinsons disease/
-├── data/                          # gitignored — empty locally by design, see §12; populated on
-│                                   # Colab at /content/data during a session
-├── ds002778/                      # gitignored — held-out external test set (local, 547 MB)
+├── eeg_pipeline/                  # the pipeline package (all phases)
+│   ├── config.py, io_utils.py     # paths, constants, BIDS discovery
+│   ├── exploration.py, validation.py, visualization.py, quality.py   # Phase 1
+│   ├── datasets.py, harmonization.py, fetch.py                       # Phase 2
+│   ├── preprocessing.py, features.py                                 # Phase 3+4
+│   ├── splits.py                  # Phase 5 — grouped CV + LODO
+│   ├── models.py                  # Phase 6 — classifiers + evaluation
+│   └── audits.py                  # Phase 7 — confound checks
+├── scripts/                       # one entry point per phase, run from the repo root
+│   ├── run_phase1.py … run_phase7.py
+│   ├── train_final_model.py       # fit + save results/final_model.joblib
+│   ├── predict_patient.py         # score a single new recording
+│   └── make_visualizations.py     # regenerate figures/ from results/
+├── colab/                         # notebook + code bundle for the heavy stages on Colab
 ├── docs/
-│   └── project_brief.pdf          # the team's original project brief
-├── colab/
-│   ├── PD_EEG_Pipeline_Colab.ipynb ✅ Phases 1-4 runnable end to end
-│   ├── build_notebook.py          ✅ regenerates the notebook from source
-│   ├── build_zip.py               ✅ regenerates eeg_pipeline.zip from current source
-│   ├── eeg_pipeline.zip           ✅ code bundle for the no-GitHub upload path
-│   └── README_COLAB.md            ✅ setup guide
-├── eeg_pipeline/
-│   ├── config.py                  ✅ done (now reads PD_EEG_DATA_DIR env override)
-│   ├── io_utils.py                ✅ done
-│   ├── exploration.py             ✅ done  (Step 1)
-│   ├── validation.py              ✅ done  (Step 2)
-│   ├── visualization.py           ✅ done  (Step 3)
-│   ├── quality.py                 ✅ done
-│   ├── datasets.py                ✅ done  (Phase 2 — per-dataset adapters)
-│   ├── harmonization.py           ✅ done  (Phase 2 — channels / rate / reference)
-│   ├── fetch.py                   ✅ done  (Phase 2 — parallel S3 downloader, added mid-project)
-│   ├── preprocessing.py           ✅ done  (Phase 3 — filter, ICA, epoch)
-│   ├── features.py                ✅ done  (Phase 4 — band power, entropy, aperiodic)
-│   ├── splits.py                  ✅ done  (Phase 5 — grouped CV + LODO)
-│   ├── models.py                  ✅ done  (Phase 6 — classifiers + evaluation)
-│   └── audits.py                  ⬜ Phase 7 — confound checks
-├── results/                       # gitignored — CSVs, plots, reports, features.parquet
-├── run_pipeline.py                ✅ Steps 1-3
-├── run_phase2.py                  ✅ done
-├── run_phase3_4.py                ✅ done (combined, per §5)
-├── run_phase5.py                  ✅ done
-├── run_phase6.py                  ✅ done
-├── run_all.py                     ⬜ full reproducible run (Phase 8)
+│   ├── project_brief.pdf          # the team's original project brief
+│   ├── PROJECT_PLAN.md            # ← this file
+│   └── report/                    # final report (Markdown + LaTeX)
+├── figures/                       # report figures (generated, committed)
+├── data/                          # gitignored — downloaded datasets
+├── ds002778/                      # gitignored — held-out external test set (local, 547 MB)
+├── results/                       # gitignored — CSVs, features.parquet, final model
 ├── requirements.txt
-├── README.md                      ← quick-start / repo map
-└── PROJECT_PLAN.md                ← this file
+└── README.md                      # quick-start / repo map
 ```
 
 ---

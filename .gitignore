@@ -7,8 +7,8 @@
 /data/
 
 # --- Generated outputs ---
-# Everything in results/ is reproducible by running run_pipeline.py /
-# run_phase2.py ... run_phase6.py in order. Keeping generated CSVs, plots, and
+# Everything in results/ is reproducible by running scripts/run_phase1.py ...
+# scripts/run_phase7.py in order. Keeping generated CSVs, plots, and
 # especially the 54 MB features.parquet out of git keeps the repo small and
 # avoids committing stale copies that drift from the code that produced them.
 /results/
@@ -31,4 +31,4 @@ Thumbs.db
 .matplotlib_cache/
 
 # Personal study notes - not for the public repo
-VIVA_PREP.md
+docs/VIVA_PREP.md

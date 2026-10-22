@@ -23,8 +23,8 @@ Outputs
 
 Usage
 -----
-    python run_phase3_4.py
-    python run_phase3_4.py --limit 10       # smoke-test on the first 10 recordings
+    python scripts/run_phase3_4.py
+    python scripts/run_phase3_4.py --limit 10       # smoke-test on the first 10 recordings
 """
 
 from __future__ import annotations
@@ -34,10 +34,14 @@ import sys
 import time
 import traceback
 import warnings
+from pathlib import Path
 
 import pandas as pd
 
 warnings.simplefilter("ignore")
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, datasets, features, harmonization, preprocessing
 

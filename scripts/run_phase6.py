@@ -19,15 +19,19 @@ Outputs
 
 Usage
 -----
-    python run_phase6.py
+    python scripts/run_phase6.py
 """
 
 from __future__ import annotations
 
 import sys
 import time
+from pathlib import Path
 
 import pandas as pd
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, models, splits
 

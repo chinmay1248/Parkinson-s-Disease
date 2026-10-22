@@ -18,8 +18,8 @@ Requirements on the input file:
   - A format MNE can read: .bdf, .edf, .set (EEGLAB), or .fif.
 
 Usage:
-    python predict_patient.py --eeg path/to/recording.edf
-    python predict_patient.py --eeg path/to/recording.bdf --age 67 --sex M
+    python scripts/predict_patient.py --eeg path/to/recording.edf
+    python scripts/predict_patient.py --eeg path/to/recording.bdf --age 67 --sex M
 """
 
 from __future__ import annotations
@@ -33,6 +33,9 @@ import joblib
 import mne
 import numpy as np
 import pandas as pd
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, datasets, features as feat_mod, harmonization, preprocessing
 
@@ -137,7 +140,7 @@ def main() -> int:
     print(f"  Prediction (0.5 cutoff): {prediction_label}")
     print("=" * 60)
     print("\nThis is a research prototype (validated at ~69-74% balanced accuracy on")
-    print("held-out data, see PROJECT_PLAN.md / VIVA_PREP.md). It is NOT a diagnostic")
+    print("held-out data, see docs/report/PROJECT_REPORT.md). It is NOT a diagnostic")
     print("tool and must never be used as a substitute for clinical evaluation by a")
     print("neurologist.")
     return 0

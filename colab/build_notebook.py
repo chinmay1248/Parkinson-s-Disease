@@ -80,7 +80,7 @@ is worth the ten minutes of setup.
     code(
         """
 # --- Option A: clone from GitHub (edit the URL, then run) ---
-# !git clone https://github.com/<your-username>/<your-repo>.git project
+# !git clone https://github.com/chinmay1248/Parkinson-s-Disease.git project
 # %cd project
 
 # --- Option B: upload eeg_pipeline.zip from your machine ---
@@ -157,7 +157,7 @@ compare on age (Risk 3), and which channels are shared across all three datasets
     ),
     code(
         """
-!python run_phase2.py
+!python scripts/run_phase2.py
         """
     ),
     code(
@@ -177,8 +177,6 @@ print(open("results/harmonization_report.txt").read())
         """
 ## 6. Phase 3 + 4 — preprocessing and feature extraction
 
-*(Added once those modules exist — this is the next build step.)*
-
 This is the expensive part: filtering, ICA artifact removal, epoching, and
 spectral feature extraction across ~270 recordings. It runs once, and collapses
 roughly 9 GB of raw EEG into a features table of a few tens of megabytes.
@@ -186,9 +184,7 @@ roughly 9 GB of raw EEG into a features table of a few tens of megabytes.
     ),
     code(
         """
-# Placeholder for Phase 3 + 4:
-# !python run_phase3.py     # preprocess -> cleaned epochs
-# !python run_phase4.py     # epochs -> results/features.parquet
+!python scripts/run_phase3_4.py     # preprocess + extract -> results/features.parquet
         """
     ),
     md(

@@ -1,13 +1,14 @@
-# Parkinson's Disease Detection from EEG
+# EEG-Based Detection of Parkinson's Disease Using Machine Learning
 
 An academic project building a defensible ML pipeline that distinguishes
 Parkinson's Disease (PD) patients from Healthy Controls (HC) using
 resting-state EEG, pooled across three public datasets.
 
-> **Start here:** [`PROJECT_PLAN.md`](PROJECT_PLAN.md) is the full plan — every
-> phase, every methodological risk (site leakage, age confounds, subject-level
-> splits, ...) and its concrete counter-measure, and what's been verified so
-> far. This README is just the quick-start / repo map.
+> **Read next:** the final report is in [`docs/report/`](docs/report/)
+> ([Markdown](docs/report/PROJECT_REPORT.md) · [LaTeX](docs/report/PROJECT_REPORT.tex)).
+> [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) is the full plan: every phase,
+> every methodological risk (site leakage, age confounds, subject-level splits,
+> ...) and its counter-measure. This README is the quick-start and repo map.
 
 ## Status
 
@@ -18,11 +19,12 @@ resting-state EEG, pooled across three public datasets.
 | 3+4 | Preprocessing (filter/ICA/epoch) + feature extraction | ✅ |
 | 5 | Leakage-safe experiment design (subject-grouped CV + leave-one-dataset-out) | ✅ |
 | 6 | Model training & evaluation | ✅ |
-| 7 | Confound audits & interpretability | ⬜ |
-| 8 | Reporting | ⬜ |
+| 7 | Confound audits (dataset-origin, age/sex baseline, permutation test) | ✅ |
+| 8 | Final model, prediction CLI, figures, report | ✅ |
 
 Pooled dataset: **228 subjects** (138 PD / 90 HC) across ds002778, ds003490,
-and ds004584 — see `PROJECT_PLAN.md` §1-3 for how each number was verified.
+and ds004584. Best model: **69.0% CV / 73.5% leave-one-dataset-out balanced
+accuracy**, permutation test p = 0.010.
 
 ## Install
 
@@ -32,21 +34,30 @@ pip install -r requirements.txt
 
 ## Run, in order
 
-Each phase reads the previous phase's output from `results/` and is safe to
-re-run on its own once its inputs exist.
+Run every script **from the repo root**. Each phase reads the previous phase's
+output from `results/` and is safe to re-run on its own once its inputs exist.
 
 ```bash
-python run_pipeline.py    # Phase 1 - ds002778 only: explore, validate, visualize
-python run_phase2.py      # Phase 2 - inventory + validate + harmonize all 3 datasets
-python run_phase3_4.py    # Phase 3+4 - preprocess + extract features -> features.parquet
-python run_phase5.py      # Phase 5 - build + verify leakage-safe splits
-python run_phase6.py      # Phase 6 - train models, report metrics
+python scripts/run_phase1.py        # Phase 1 - ds002778 only: explore, validate, visualize
+python scripts/run_phase2.py        # Phase 2 - inventory + validate + harmonize all 3 datasets
+python scripts/run_phase3_4.py      # Phase 3+4 - preprocess + extract features -> features.parquet
+python scripts/run_phase5.py        # Phase 5 - build + verify leakage-safe splits
+python scripts/run_phase6.py        # Phase 6 - train models, report metrics
+python scripts/run_phase7.py        # Phase 7 - confound audits
+python scripts/train_final_model.py # fit the final model -> results/final_model.joblib
+python scripts/make_visualizations.py   # regenerate figures/ from results/
+```
+
+Score a single new recording with the trained model:
+
+```bash
+python scripts/predict_patient.py --eeg path/to/recording.bdf --age 67 --sex M
 ```
 
 **Datasets are not included in this repo** (raw EEG is large and already
-public). ds002778 is expected at `./ds002778/`; ds003490/ds004584 are
-downloaded on demand into `./data/` via `eeg_pipeline/fetch.py` — either
-locally or, much faster, from a cloud notebook (see below).
+public). ds002778 is expected at `./ds002778/` (or `./data/ds002778/`);
+ds003490/ds004584 are downloaded on demand into `./data/` via
+`python -m eeg_pipeline.fetch`, either locally or, much faster, on Colab.
 
 ## Running the heavy stages on Google Colab
 
@@ -60,31 +71,30 @@ for the full walkthrough; short version:
    (rebuild it after any code change with `python colab/build_zip.py`).
 3. Run the cells top to bottom through Phase 3+4, then download
    `results/features.parquet` back to this repo's `results/` folder.
-4. Phases 5-6 run fine locally from there — no cloud needed.
+4. Phases 5-7 run fine locally from there.
 
 ## Repository layout
 
 ```
-eeg_pipeline/            the pipeline package (see PROJECT_PLAN.md §10 for per-file status)
-  config.py                 paths & constants
-  io_utils.py, datasets.py  dataset discovery / per-dataset adapters
-  exploration.py            Phase 1 - participant/dataset summary
-  validation.py             Phase 1 - per-recording load check
-  visualization.py          Phase 1 - example plots
-  quality.py                Phase 1 - dataset quality report
-  harmonization.py          Phase 2 - channel/reference/rate alignment
-  fetch.py                  Phase 2 - parallel OpenNeuro downloader
-  preprocessing.py          Phase 3 - filter/ICA/epoch
-  features.py               Phase 4 - spectral/entropy/Hjorth features
-  splits.py                 Phase 5 - grouped CV + leave-one-dataset-out
-  models.py                 Phase 6 - classifiers + evaluation
-
-run_pipeline.py .. run_phase6.py   one entry point per phase, run in order
-colab/                              notebook + assets for running Phases 2-4 on Colab
-docs/project_brief.pdf              the team's original project brief
+eeg_pipeline/        the pipeline package
+  config.py             paths & constants
+  io_utils.py, datasets.py   dataset discovery / per-dataset adapters
+  exploration.py, validation.py, visualization.py, quality.py   Phase 1
+  harmonization.py, fetch.py                                   Phase 2
+  preprocessing.py, features.py                                Phase 3+4
+  splits.py             Phase 5 - grouped CV + leave-one-dataset-out
+  models.py             Phase 6 - classifiers + evaluation
+  audits.py             Phase 7 - confound audits
+scripts/             one entry point per phase + final model, prediction, figures
+colab/               notebook + code bundle for running Phases 2-4 on Colab
+docs/
+  project_brief.pdf     the team's original project brief
+  PROJECT_PLAN.md       full plan, risk register, verified findings
+  report/               final project report (Markdown + LaTeX)
+figures/             report figures, generated by scripts/make_visualizations.py
+data/                downloaded datasets (gitignored)
+results/             generated by the scripts above (gitignored)
 requirements.txt
-PROJECT_PLAN.md                     full plan, risk register, verified findings
-results/                            generated by the scripts above (gitignored)
 ```
 
 ## Team

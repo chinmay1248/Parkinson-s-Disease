@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-run_pipeline.py
+run_phase1.py
 ===============
 
 Entry point for the ds002778 (UC San Diego resting-state PD EEG) dataset
@@ -14,8 +14,8 @@ pipeline module is added on top of, using the same `eeg_pipeline` package.
 
 Usage
 -----
-    python run_pipeline.py
-    python run_pipeline.py --dataset ds002778 --results results
+    python scripts/run_phase1.py
+    python scripts/run_phase1.py --dataset ds002778 --results results
 
 Each stage is wrapped in its own try/except so that a failure in, say,
 visualization does not discard the exploration/validation results that
@@ -28,6 +28,9 @@ import argparse
 import sys
 import traceback
 from pathlib import Path
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, exploration, quality, validation, visualization
 

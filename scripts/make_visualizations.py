@@ -5,25 +5,29 @@ patient characteristics, the EEG signal itself, the features derived from it,
 and how the models were trained and evaluated.
 
 Reads only from results/ (already-computed outputs) - does not reprocess any
-raw EEG. Writes every figure into visualizations/.
+raw EEG. Writes every figure into figures/.
 
 Usage:
-    python make_visualizations.py
+    python scripts/make_visualizations.py
 """
 
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = PROJECT_ROOT / "results"
-OUT_DIR = PROJECT_ROOT / "visualizations"
+OUT_DIR = PROJECT_ROOT / "figures"
 OUT_DIR.mkdir(exist_ok=True)
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # --- Fixed, colorblind-safe palette (Okabe-Ito), assigned by entity identity,
 # never re-cycled per chart. ---

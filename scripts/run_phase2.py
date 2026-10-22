@@ -20,8 +20,8 @@ Outputs
 
 Usage
 -----
-    python run_phase2.py
-    python run_phase2.py --skip-validation   # inventory + harmonization only (fast)
+    python scripts/run_phase2.py
+    python scripts/run_phase2.py --skip-validation   # inventory + harmonization only (fast)
 """
 
 from __future__ import annotations
@@ -30,10 +30,14 @@ import argparse
 import sys
 import traceback
 import warnings
+from pathlib import Path
 
 import pandas as pd
 
 warnings.simplefilter("ignore")
+
+# Scripts live in scripts/; put the repo root on the path so `eeg_pipeline` imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eeg_pipeline import config, datasets, harmonization
 

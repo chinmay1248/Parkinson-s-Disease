@@ -406,6 +406,5 @@ replacement for clinical evaluation by a neurologist.
 - ds004584 — OpenNeuro PD vs. Control resting-state EEG dataset.
 - ds003490 — OpenNeuro PD vs. Control resting-state EEG dataset, medication counterbalanced.
 - Project brief: `docs/project_brief.pdf`.
-- Full technical planning document, risk register, and phase-by-phase execution log: `PROJECT_PLAN.md`.
-- From-zero explainer and viva Q&A companion: `VIVA_PREP.md`.
-- All figures referenced in this report: `visualizations/`.
+- Full technical planning document, risk register, and phase-by-phase execution log: `docs/PROJECT_PLAN.md`.
+- All figures referenced in this report: `figures/`.
