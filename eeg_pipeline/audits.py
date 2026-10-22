@@ -22,6 +22,10 @@ PROJECT_PLAN.md treats as non-negotiable (Risk 1, Risk 3, Risk 8):
    shuffles that score as well as the real labels is the empirical p-value -
    the strongest single defense of a result from ~230 subjects.
 
+4. **Grouped permutation importance** (interpretability). Which feature
+   families and scalp regions the model depends on when predicting the
+   held-out dataset - see grouped_permutation_importance().
+
 Every audit reuses eeg_pipeline.splits and eeg_pipeline.models so the exact
 same evaluation machinery (subject grouping, subject-level aggregation, metric
 suite) is applied to the confound checks as to the real result - otherwise the
@@ -32,7 +36,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import balanced_accuracy_score
+from sklearn.metrics import balanced_accuracy_score, roc_auc_score
 
 from . import models as models_mod
 from . import splits as splits_mod
@@ -203,3 +207,108 @@ def permutation_test(
         "p_value": p_value,
         "verdict": "significant (p < 0.05)" if p_value < 0.05 else "NOT significant",
     }
+
+
+# ---------------------------------------------------------------------------
+# Interpretability - which features does the model actually rely on?
+# ---------------------------------------------------------------------------
+# Scalp regions for grouping the 30 harmonized channels. FC/CP electrodes are
+# counted as central because they sit over the sensorimotor strip, which is
+# where PD-related beta changes are expected.
+CHANNEL_REGIONS = {
+    "frontal": ["Fp1", "Fp2", "AF3", "AF4", "F7", "F3", "Fz", "F4", "F8"],
+    "central": ["FC5", "FC1", "FC2", "FC6", "C3", "Cz", "C4", "CP5", "CP1", "CP2", "CP6"],
+    "temporal": ["T7", "T8"],
+    "parietal": ["P7", "P3", "Pz", "P4", "P8"],
+    "occipital": ["PO3", "PO4", "O1", "Oz", "O2"],
+}
+N_IMPORTANCE_REPEATS = 30
+
+
+def _feature_groups(feature_cols: list) -> dict:
+    """Map ("family", name) and ("region", name) -> list of feature columns."""
+    region_of = {ch: region for region, chans in CHANNEL_REGIONS.items() for ch in chans}
+    groups = {}
+    for col in feature_cols:
+        family, channel = col.rsplit("_", 1)
+        groups.setdefault(("family", family), []).append(col)
+        groups.setdefault(("region", region_of[channel]), []).append(col)
+    return groups
+
+
+def _subject_scores(fitted, test: pd.DataFrame, X_test: np.ndarray) -> tuple:
+    proba = fitted.predict_proba(X_test)
+    pd_col = list(fitted.classes_).index(models_mod.POSITIVE_LABEL)
+    subject_level = models_mod.aggregate_to_subject_level(
+        test["subject_uid"].to_numpy(), test["group"].to_numpy(), proba[:, pd_col]
+    )
+    y_true = (subject_level["y_true"] == models_mod.POSITIVE_LABEL).astype(int)
+    auc = roc_auc_score(y_true, subject_level["y_proba"])
+    bacc = balanced_accuracy_score(subject_level["y_true"], subject_level["y_pred"])
+    return auc, bacc
+
+
+def grouped_permutation_importance(
+    frame: pd.DataFrame,
+    model_name: str = "logistic_regression",
+    n_repeats: int = N_IMPORTANCE_REPEATS,
+    seed: int = RANDOM_SEED,
+) -> pd.DataFrame:
+    """
+    Grouped permutation importance on the leave-one-dataset-out test set.
+
+    The model is fit once on the training datasets, then for each feature
+    *group* (a feature family such as beta_rel across all channels, or every
+    feature from one scalp region) those columns are shuffled together across
+    the held-out ds002778 epochs, and the drop in subject-level ROC-AUC and
+    balanced accuracy is recorded. Shuffling a whole group at once, rather
+    than one column at a time, matters here: the 360 features are heavily
+    correlated (the same band on neighbouring channels), so single-column
+    importance would be near zero everywhere as correlated columns stand in
+    for each other.
+
+    Measured on held-out data, so it describes what generalizes to an unseen
+    site, not what the model memorized. With 31 test subjects balanced
+    accuracy moves in coarse steps; AUC is the smoother ranking signal.
+    Regions differ in channel count, so region importance partly reflects size.
+    """
+    feature_cols = models_mod.feat_mod.feature_columns(frame)
+    fold = splits_mod.leave_one_dataset_out_split(frame)
+    train, test = frame.iloc[fold.train_idx], frame.iloc[fold.test_idx]
+
+    fitted = models_mod.build_models()[model_name].fit(
+        train[feature_cols].to_numpy(), train["group"].to_numpy()
+    )
+    X_test = test[feature_cols].to_numpy()
+    base_auc, base_bacc = _subject_scores(fitted, test, X_test)
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for (grouping, name), cols in _feature_groups(feature_cols).items():
+        col_idx = [feature_cols.index(c) for c in cols]
+        auc_drops, bacc_drops = [], []
+        for _ in range(n_repeats):
+            X_perm = X_test.copy()
+            # One row permutation shared by every column in the group, so the
+            # group's internal structure survives and only its link to the
+            # labels is broken.
+            X_perm[:, col_idx] = X_test[rng.permutation(len(X_test))][:, col_idx]
+            auc, bacc = _subject_scores(fitted, test, X_perm)
+            auc_drops.append(base_auc - auc)
+            bacc_drops.append(base_bacc - bacc)
+        rows.append({
+            "grouping": grouping,
+            "group": name,
+            "n_features": len(cols),
+            "auc_drop_mean": float(np.mean(auc_drops)),
+            "auc_drop_std": float(np.std(auc_drops)),
+            "bacc_drop_mean": float(np.mean(bacc_drops)),
+            "bacc_drop_std": float(np.std(bacc_drops)),
+            "baseline_auc": base_auc,
+            "baseline_balanced_accuracy": base_bacc,
+            "model": model_name,
+        })
+
+    return (pd.DataFrame(rows)
+            .sort_values(["grouping", "auc_drop_mean"], ascending=[True, False])
+            .reset_index(drop=True))

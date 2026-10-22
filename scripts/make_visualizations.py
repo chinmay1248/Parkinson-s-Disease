@@ -123,7 +123,7 @@ def fig_02_age_distribution():
     age_df = subjects.dropna(subset=["age"])
     fig, ax = plt.subplots(figsize=(7, 4.5))
     data = [age_df.loc[age_df["group"] == "HC", "age"], age_df.loc[age_df["group"] == "PD", "age"]]
-    bp = ax.boxplot(data, patch_artist=True, widths=0.5, labels=["Healthy Control", "Parkinson's"],
+    bp = ax.boxplot(data, patch_artist=True, widths=0.5, tick_labels=["Healthy Control", "Parkinson's"],
                      medianprops=dict(color="white", linewidth=2),
                      whiskerprops=dict(color=MUTED), capprops=dict(color=MUTED))
     for patch, color in zip(bp["boxes"], [HC_COLOR, PD_COLOR]):
@@ -469,8 +469,6 @@ def fig_11_pca_feature_space():
 def copy_sample_eeg_examples():
     src_raw = RESULTS_DIR / "raw_EEG_plots"
     src_psd = RESULTS_DIR / "PSD_plots"
-    dest = OUT_DIR / "sample_raw_eeg_examples"
-    dest.mkdir(exist_ok=True)
     picks = [
         ("sub-hc1_ses-hc_raw.png", "12a_example_raw_eeg_healthy_control.png"),
         ("sub-pd11_ses-off_raw.png", "12b_example_raw_eeg_parkinsons.png"),
@@ -483,6 +481,55 @@ def copy_sample_eeg_examples():
             if candidate.exists():
                 shutil.copy(candidate, OUT_DIR / newname)
                 break
+
+
+# ---------------------------------------------------------------------------
+# 14. Interpretability - grouped permutation importance on the LODO test set
+# ---------------------------------------------------------------------------
+FAMILY_LABELS = {
+    "delta_rel": "Delta power", "theta_rel": "Theta power", "alpha_rel": "Alpha power",
+    "beta_rel": "Beta power", "gamma_rel": "Gamma power",
+    "theta_alpha_ratio": "Theta/alpha ratio", "theta_beta_ratio": "Theta/beta ratio",
+    "spec_entropy": "Spectral entropy", "aperiodic_exponent": "Aperiodic exponent",
+    "hjorth_activity": "Hjorth activity", "hjorth_mobility": "Hjorth mobility",
+    "hjorth_complexity": "Hjorth complexity",
+}
+
+
+def fig_14_feature_importance():
+    path = RESULTS_DIR / "feature_importance.csv"
+    if not path.exists():
+        print(f"skipping figure 14 - {path.name} not found (run scripts/run_interpretability.py)")
+        return
+    imp = pd.read_csv(path)
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5), gridspec_kw={"width_ratios": [1.4, 1]})
+    panels = [("family", "A. By Feature Family", FAMILY_LABELS),
+              ("region", "B. By Scalp Region", {})]
+    for ax, (grouping, title, labels) in zip(axes, panels):
+        part = imp[imp["grouping"] == grouping].sort_values("auc_drop_mean")
+        vals = part["auc_drop_mean"].to_numpy()
+        colors = ["#0072B2" if v > 0 else MUTED for v in vals]
+        y = np.arange(len(part))
+        ax.barh(y, vals, xerr=part["auc_drop_std"], color=colors, capsize=3, zorder=3)
+        ax.set_yticks(y)
+        ax.set_yticklabels([labels.get(g, g.capitalize()) for g in part["group"]])
+        ax.axvline(0, color=INK, linewidth=0.8, zorder=4)
+        ax.set_xlabel("Drop in subject-level ROC-AUC when shuffled")
+        ax.set_title(title, fontsize=10, fontweight="bold")
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(axis="y", visible=False)
+        ax.grid(axis="x", zorder=0)
+        ax.set_axisbelow(True)
+
+    base_auc = imp["baseline_auc"].iloc[0]
+    fig.suptitle(f"What the Model Relies On - Held-Out Dataset ds002778 (baseline AUC = {base_auc:.2f})\n"
+                 "Blue = needed for generalization; grey (negative) = shuffling it helps, i.e. it does not transfer",
+                 fontweight="bold", fontsize=12, y=1.04)
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "14_feature_importance.png")
+    plt.close(fig)
 
 
 if __name__ == "__main__":
@@ -498,5 +545,6 @@ if __name__ == "__main__":
     fig_10_confound_audits()
     fig_11_pca_feature_space()
     copy_sample_eeg_examples()
+    fig_14_feature_importance()
 
     print(f"Done. {len(list(OUT_DIR.glob('*.png')))} figures written to {OUT_DIR}")

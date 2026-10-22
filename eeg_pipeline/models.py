@@ -55,7 +55,7 @@ def build_models() -> dict:
         "logistic_regression": Pipeline([
             ("scaler", StandardScaler()),
             ("clf", LogisticRegression(
-                penalty="l2", C=1.0, class_weight="balanced",
+                C=1.0, class_weight="balanced",  # L2 is the default penalty
                 max_iter=2000, random_state=RANDOM_SEED,
             )),
         ]),

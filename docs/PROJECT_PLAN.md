@@ -18,10 +18,13 @@ patients from Healthy Controls (HC) using resting-state EEG.
 | Phase 2 — Multi-dataset acquisition & harmonization | ✅ **Complete** |
 | Phase 3 — Preprocessing pipeline | ✅ **Complete** (combined with Phase 4) |
 | Phase 4 — Feature extraction | ✅ **Complete** |
-| Phase 5 — Leakage-safe experiment design | ⬜ **Next** |
-| Phase 6 — Model training & evaluation | ⬜ |
-| Phase 7 — Confound audits & interpretability | ⬜ |
-| Phase 8 — Reporting | ⬜ |
+| Phase 5 — Leakage-safe experiment design | ✅ **Complete** |
+| Phase 6 — Model training & evaluation | ✅ **Complete** — 69.0% CV / 73.5% LODO balanced accuracy (logistic regression) |
+| Phase 7 — Confound audits & interpretability | ✅ **Complete** — all three audits passed (permutation p = 0.010); grouped permutation importance |
+| Phase 8 — Reporting | ✅ **Complete** — final model, prediction CLI, `scripts/run_all.py`, figures, report |
+
+> The rest of this document is kept as the original plan and phase-by-phase log; for the final
+> results see [`report/PROJECT_REPORT.md`](report/PROJECT_REPORT.md).
 
 **Phase 1 delivered** (already in this repo):
 
@@ -443,9 +446,11 @@ parkinsons disease/
 │   ├── preprocessing.py, features.py                                 # Phase 3+4
 │   ├── splits.py                  # Phase 5 — grouped CV + LODO
 │   ├── models.py                  # Phase 6 — classifiers + evaluation
-│   └── audits.py                  # Phase 7 — confound checks
+│   └── audits.py                  # Phase 7 — confound checks + feature importance
 ├── scripts/                       # one entry point per phase, run from the repo root
+│   ├── run_all.py                 # every stage in order, one command
 │   ├── run_phase1.py … run_phase7.py
+│   ├── run_interpretability.py    # Phase 7 — grouped permutation importance
 │   ├── train_final_model.py       # fit + save results/final_model.joblib
 │   ├── predict_patient.py         # score a single new recording
 │   └── make_visualizations.py     # regenerate figures/ from results/
@@ -465,6 +470,8 @@ parkinsons disease/
 ---
 
 ## 11. Immediate Next Step
+
+*All phases are complete; this section is kept as written at the end of Phase 4.*
 
 **Phase 5, first task:** build `eeg_pipeline/splits.py` — a `StratifiedGroupKFold(groups=subject_uid)`
 wrapper plus a leave-one-dataset-out splitter (train on ds004584 + ds003490, test on ds002778), with a
