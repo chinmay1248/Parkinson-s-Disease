@@ -20,6 +20,13 @@ Requirements on the input file:
 Usage:
     python scripts/predict_patient.py --eeg path/to/recording.edf
     python scripts/predict_patient.py --eeg path/to/recording.bdf --age 67 --sex M
+
+    # an independent dataset never used in training (Tel Aviv); its missing Cz
+    # reference is detected and restored automatically (or pass --reference-channel Cz)
+    python scripts/predict_patient.py --eeg data/ds007526/sub-001_task-rest_eeg.set
+
+    # fair test on a patient the model never saw (see train_final_model.py --exclude-dataset)
+    python scripts/predict_patient.py --model results/holdout_model_no_ds002778.joblib --eeg <ds002778 file>
 """
 
 from __future__ import annotations
@@ -49,16 +56,35 @@ READERS = {
 }
 
 
-def load_raw(path: Path):
+def load_raw(path: Path, channels: list, reference_channel: str | None = None):
     reader = READERS.get(path.suffix.lower())
     if reader is None:
         raise ValueError(f"Unsupported file type '{path.suffix}'. Supported: {sorted(READERS)}")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         raw = reader(str(path), preload=True, verbose=False)
-    drop = [ch for ch in raw.ch_names if ch in datasets.NON_SCALP or ch.startswith("EXG")]
+    # Some systems store EOG electrodes typed as EEG (EOG1..EOG4), and some
+    # store the reference electrode as an all-zero placeholder (e.g. "VREF") -
+    # neither belongs in the average reference.
+    flat = [ch for ch, std in zip(raw.ch_names, raw.get_data().std(axis=1)) if std == 0]
+    drop = [ch for ch in raw.ch_names
+            if ch in datasets.NON_SCALP or ch.startswith(("EXG", "EOG")) or ch in flat]
     if drop:
         raw.drop_channels(drop)
+    # A flat placeholder means the file was recorded against a reference
+    # electrode it does not contain. If exactly one model channel is missing,
+    # that is the reference - restore it without needing --reference-channel.
+    missing = [ch for ch in channels if ch not in raw.ch_names]
+    if reference_channel is None and flat and len(missing) == 1:
+        reference_channel = missing[0]
+        print(f"  {missing[0]} is missing and {flat} is a flat reference placeholder - "
+              f"restoring {missing[0]} as the reference electrode")
+    # Same reconstruction as harmonization.restore_reference_channel: the
+    # electrode used as the recording reference is absent from the file.
+    if reference_channel and reference_channel not in raw.ch_names:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw = mne.add_reference_channels(raw, reference_channel, copy=False)
     return raw
 
 
@@ -67,25 +93,31 @@ def main() -> int:
     parser.add_argument("--eeg", required=True, type=Path, help="Path to the patient's raw EEG file")
     parser.add_argument("--age", type=float, default=None, help="Patient age (optional, informational only)")
     parser.add_argument("--sex", choices=["M", "F"], default=None, help="Patient sex (optional, informational only)")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH,
+                        help="Saved model bundle (default: results/final_model.joblib)")
+    parser.add_argument("--reference-channel", default=None,
+                        help="Electrode the recording was referenced to, if it is missing from the file "
+                             "(e.g. Cz for OpenNeuro ds007526)")
     args = parser.parse_args()
 
-    if not MODEL_PATH.exists():
-        print(f"[FATAL] {MODEL_PATH} not found - run train_final_model.py first.", file=sys.stderr)
+    if not args.model.exists():
+        print(f"[FATAL] {args.model} not found - run train_final_model.py first.", file=sys.stderr)
         return 1
     if not args.eeg.exists():
         print(f"[FATAL] EEG file not found: {args.eeg}", file=sys.stderr)
         return 1
 
-    bundle = joblib.load(MODEL_PATH)
+    bundle = joblib.load(args.model)
     model, feature_cols, channels = bundle["model"], bundle["feature_columns"], bundle["channels"]
     positive_label = bundle["positive_label"]
 
     print(f"Loaded model: {bundle['model_name']} "
-          f"(trained on {bundle['n_training_epochs']} epochs, {bundle['n_training_subjects']} subjects)")
+          f"(trained on {bundle['n_training_epochs']} epochs, {bundle['n_training_subjects']} subjects "
+          f"from {', '.join(bundle['trained_on_datasets'])})")
     print(f"Processing {args.eeg.name} ...")
 
     try:
-        raw = load_raw(args.eeg)
+        raw = load_raw(args.eeg, channels, args.reference_channel)
         raw = harmonization.apply_average_reference(raw)
         raw = harmonization.pick_common_channels(raw, channels)
         raw = harmonization.resample_to_target(raw)
